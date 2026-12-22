@@ -1,0 +1,65 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model AdminUser {
+  id          String   @id
+  email       String
+  name        String
+  lastLoginAt DateTime @default(now())
+  audits      AuditLog[]
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  at         DateTime @default(now())
+  actorId    String?
+  actorEmail String
+  action     String
+  target     String
+  domain     String   @default("")
+  ip         String   @default("")
+  details    Json
+  actor      AdminUser? @relation(fields: [actorId], references: [id])
+
+  @@index([at])
+  @@index([domain])
+  @@index([action])
+}
+
+model PendingOp {
+  id        String   @id @default(cuid())
+  kind      String
+  target    String
+  step      String
+  payload   Json
+  attempts  Int      @default(0)
+  lastError String   @default("")
+  done      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([done])
+}
+
+model MaintenanceRun {
+  id         String   @id @default(cuid())
+  job        String
+  startedAt  DateTime @default(now())
+  finishedAt DateTime?
+  ok         Boolean  @default(false)
+  dryRun     Boolean  @default(false)
+  summary    Json
+
+  @@index([job, startedAt])
+}
+
+model Setting {
+  key   String @id
+  value String
+}

@@ -1,0 +1,23 @@
+# Local development databases only. Production uses the mail host's Postgres.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mailadmin
+      POSTGRES_USER: mailadmin
+      POSTGRES_PASSWORD: devpassword
+    ports:
+      - "5434:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./tests/fixtures/vmail-schema.sql:/docker-entrypoint-initdb.d/20-vmail.sql:ro
+      - ./tests/fixtures/init-dev.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailadmin -d mailadmin"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  db_data:

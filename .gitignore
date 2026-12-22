@@ -34,6 +34,10 @@ yarn-error.log*
 .env*.local
 .env
 
+# generated Prisma client and host schema dumps
+/src/generated
+/tests/fixtures/host-*.sql
+
 # vercel
 .vercel
 
