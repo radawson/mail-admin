@@ -1,6 +1,6 @@
 import type { NextAuthOptions } from 'next-auth'
 import KeycloakProvider from 'next-auth/providers/keycloak'
-import { mailboxClaim, profileIsGlobalAdmin } from './admin-roles'
+import { isGlobalAdmin, mailboxFromLogin } from './admin-roles'
 import { prisma } from './prisma'
 import { vmailQuery } from './pg'
 
@@ -48,8 +48,8 @@ export const authOptions: NextAuthOptions = {
       const id = user.id || kc?.sub
       const email = user.email || kc?.email
       if (!id || !email) return false
-      const globalAdmin = profileIsGlobalAdmin(kc)
-      const mailbox = mailboxClaim(kc)
+      const globalAdmin = isGlobalAdmin(kc, account)
+      const mailbox = mailboxFromLogin(kc, account)
       const domains = globalAdmin ? [] : await domainAdminDomains(mailbox)
       const selfService = !globalAdmin && domains.length === 0 && mailbox ? await mailboxActive(mailbox) : false
       if (!globalAdmin && domains.length === 0 && !selfService) return false
@@ -60,12 +60,12 @@ export const authOptions: NextAuthOptions = {
       })
       return true
     },
-    async jwt({ token, user, profile }) {
+    async jwt({ token, user, account, profile }) {
       if (user) {
         const kc = profile as Profile | undefined
         token.id = user.id
-        token.globalAdmin = profileIsGlobalAdmin(kc)
-        token.mailbox = mailboxClaim(kc)
+        token.globalAdmin = isGlobalAdmin(kc, account)
+        token.mailbox = mailboxFromLogin(kc, account)
       }
       return token
     },
