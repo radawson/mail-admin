@@ -145,7 +145,21 @@ export async function listMailboxes(scope: string[] | null, domain?: string) {
       ORDER BY m.username`,
     [domain || null],
   )
-  return scope ? rows.filter((row) => scope.includes(row.domain)) : rows
+  const visible = scope ? rows.filter((row) => scope.includes(row.domain)) : rows
+  if (visible.length === 0) return visible.map((row) => ({ ...row, forwards: [] as string[] }))
+  const forwards = await vmailQuery<{ address: string; forwarding: string }>(
+    `SELECT address, forwarding FROM forwardings
+      WHERE is_forwarding = 1 AND forwarding <> address AND address = ANY($1::text[])
+      ORDER BY forwarding`,
+    [visible.map((row) => row.username)],
+  )
+  const byAddress = new Map<string, string[]>()
+  for (const item of forwards) {
+    const list = byAddress.get(item.address) || []
+    list.push(item.forwarding)
+    byAddress.set(item.address, list)
+  }
+  return visible.map((row) => ({ ...row, forwards: byAddress.get(row.username) || [] }))
 }
 
 export async function getMailbox(email: string) {
