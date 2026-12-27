@@ -7,19 +7,36 @@ import Shell from '@/components/Shell'
 import { api } from '@/lib/browser'
 
 type User = { username: string; name: string; domain: string; quota: number; active: number; used_bytes: number | null }
+type Domain = { domain: string; active: number }
 
 export default function UsersPage() {
   const [rows, setRows] = useState<User[]>([])
+  const [domains, setDomains] = useState<Domain[]>([])
   const [selected, setSelected] = useState<string[]>([])
-  const [email, setEmail] = useState('')
+  const [localPart, setLocalPart] = useState('')
+  const [domain, setDomain] = useState('')
   const [password, setPassword] = useState('')
   const load = () => api<User[]>('/api/users').then(setRows).catch((err: Error) => toast.error(err.message))
   useEffect(() => { load() }, [])
+  useEffect(() => {
+    api<Domain[]>('/api/domains')
+      .then((items) => {
+        const active = items.filter((item) => item.active === 1)
+        setDomains(active)
+        setDomain((current) => current || active[0]?.domain || '')
+      })
+      .catch((err: Error) => toast.error(err.message))
+  }, [])
   async function create(event: FormEvent) {
     event.preventDefault()
+    const username = localPart.trim().toLowerCase()
+    if (!username || username.includes('@') || !domain) {
+      toast.error('Enter a username and choose a domain.')
+      return
+    }
     try {
-      await api('/api/users', { method: 'POST', body: JSON.stringify({ email, name: '', password }) })
-      setEmail(''); setPassword('')
+      await api('/api/users', { method: 'POST', body: JSON.stringify({ email: `${username}@${domain}`, name: '', password }) })
+      setLocalPart(''); setPassword('')
       toast.success('Mailbox created')
       load()
     } catch (err) { toast.error(err instanceof Error ? err.message : 'failed') }
@@ -36,10 +53,15 @@ export default function UsersPage() {
         <h1 className="text-2xl font-semibold">Mailboxes</h1>
         <a className="btn btn-secondary" href="/api/export">Export CSV</a>
       </div>
-      <form onSubmit={create} className="card mb-4 grid gap-2 md:grid-cols-3">
-        <input className="input" placeholder="user@example.com" value={email} onChange={(event) => setEmail(event.target.value)} />
+      <form onSubmit={create} className="card mb-4 grid gap-2 md:grid-cols-[1fr_auto_1fr_1fr_auto] md:items-center">
+        <input className="input" placeholder="username" value={localPart} onChange={(event) => setLocalPart(event.target.value)} autoComplete="off" />
+        <span className="text-center text-gray-500">@</span>
+        <select className="input" value={domain} onChange={(event) => setDomain(event.target.value)} disabled={domains.length === 0}>
+          {domains.length === 0 && <option value="">No domains</option>}
+          {domains.map((item) => <option key={item.domain} value={item.domain}>{item.domain}</option>)}
+        </select>
         <input className="input" type="password" placeholder="Password" value={password} onChange={(event) => setPassword(event.target.value)} />
-        <button className="btn btn-primary" type="submit">Add mailbox</button>
+        <button className="btn btn-primary" type="submit" disabled={!domain}>Add mailbox</button>
       </form>
       <div className="flex gap-2 mb-3">
         <button className="btn btn-secondary" type="button" onClick={() => bulk('enable')}>Enable</button>
