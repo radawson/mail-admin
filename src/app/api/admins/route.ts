@@ -1,5 +1,5 @@
 import { listDomainAdmins, setDomainAdmin } from '@/lib/admins'
-import { audit } from '@/lib/audit'
+import { withAudit } from '@/lib/audit'
 import { denyDomainAdmin } from '@/lib/authz'
 import { json, parse, readJson } from '@/lib/http'
 import { withActor } from '@/lib/api'
@@ -20,8 +20,9 @@ export async function PUT(request: Request) {
     if (denied) return json({ error: denied }, 403)
     const parsed = parse(schema, await readJson(request))
     if (!parsed.ok) return parsed.response
-    const saved = await setDomainAdmin(parsed.data.username, parsed.data.domains)
-    await audit(actor, 'admin.set', saved.username, { domains: saved.domains }, ip)
+    const saved = await withAudit(actor, 'admin.set', parsed.data.username, { domains: parsed.data.domains }, ip, () =>
+      setDomainAdmin(parsed.data.username, parsed.data.domains),
+    )
     return json(saved)
   })
 }

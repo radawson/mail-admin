@@ -7,7 +7,7 @@ type KeycloakProfile = {
 }
 
 export function adminRoleNames(raw = process.env.KEYCLOAK_ADMIN_ROLES): string[] {
-  return (raw || 'admin,mail_admin')
+  return (raw || 'mail-admin')
     .split(',')
     .map((role) => role.trim().toLowerCase())
     .filter(Boolean)
@@ -27,9 +27,9 @@ export function decodeJwtPayload(token: string | undefined): KeycloakProfile | u
 }
 
 function rolesFrom(claims: KeycloakProfile | undefined, clientId: string): string[] {
-  if (!claims) return []
-  const lists = [claims.realm_access?.roles, claims.resource_access?.[clientId]?.roles, claims.roles]
-  return lists.flatMap((roles) => (Array.isArray(roles) ? roles.filter((role): role is string => typeof role === 'string') : [])).map((role) => role.toLowerCase())
+  if (!claims || !clientId) return []
+  const roles = claims.resource_access?.[clientId]?.roles
+  return Array.isArray(roles) ? roles.filter((role): role is string => typeof role === 'string').map((role) => role.toLowerCase()) : []
 }
 
 export function profileRoles(profile: KeycloakProfile | undefined, clientId = process.env.KEYCLOAK_ID || ''): string[] {

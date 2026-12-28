@@ -1,9 +1,10 @@
 import { createMailbox, listMailboxes } from '@/lib/directory'
-import { audit } from '@/lib/audit'
-import { canAccessDomain } from '@/lib/authz'
+import { withAudit } from '@/lib/audit'
+import { canAccessDomain, quotaDenied } from '@/lib/authz'
 import { domainOf } from '@/lib/address'
 import { json, parse, readJson } from '@/lib/http'
-import { scopeOf, withActor } from '@/lib/api'
+import { forbidden, scopeOf, withActor } from '@/lib/api'
+import { domainMaxQuota } from '@/lib/mailbox-access'
 import { z } from 'zod'
 
 const createSchema = z.object({
@@ -25,9 +26,11 @@ export async function POST(request: Request) {
   return withActor(request, true, async (actor, ip) => {
     const parsed = parse(createSchema, await readJson(request))
     if (!parsed.ok) return parsed.response
-    if (!canAccessDomain(actor, domainOf(parsed.data.email))) return json({ error: 'forbidden' }, 403)
-    const created = await createMailbox(parsed.data)
-    await audit(actor, 'mailbox.create', created.email, { domain: domainOf(created.email) }, ip)
+    const domain = domainOf(parsed.data.email)
+    if (!canAccessDomain(actor, domain)) return forbidden(actor, ip, 'mailbox.create', parsed.data.email)
+    const denied = quotaDenied(actor, parsed.data.quota, await domainMaxQuota(domain))
+    if (denied) return json({ error: denied }, 403)
+    const created = await withAudit(actor, 'mailbox.create', parsed.data.email, { domain }, ip, () => createMailbox(parsed.data))
     return json(created, 201)
   })
 }

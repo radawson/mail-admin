@@ -47,15 +47,18 @@ async function purgeMailboxes() {
   )
   const today = new Date().toISOString().slice(0, 10)
   const decisions = []
+  const app = dryRun ? null : new pg.Pool({ connectionString: process.env.DATABASE_URL })
   for (const row of due.rows) {
     const decision = await decidePurge({ id: row.id, username: row.username, maildir: row.maildir, deleteDate: row.delete_date }, store, live.rows.map((item) => item.path), today)
     decisions.push(decision)
     if (decision.action === 'remove' && decision.path && !dryRun) {
       await removeMailboxDir(decision.path)
       await pool.query('DELETE FROM deleted_mailboxes WHERE id = $1', [row.id])
+      await app?.query('DELETE FROM "MailboxArchive" WHERE username = $1', [row.username])
     }
   }
   await pool.end()
+  await app?.end()
   return { dryRun, decisions }
 }
 

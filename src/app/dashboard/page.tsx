@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import Shell from '@/components/Shell'
 import { api } from '@/lib/browser'
 
@@ -14,11 +15,15 @@ type Dash = {
 }
 
 export default function DashboardPage() {
+  const router = useRouter()
   const [data, setData] = useState<Dash | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
-    api<Dash>('/api/dashboard').then(setData).catch((err: Error) => setError(err.message))
-  }, [])
+    api<Dash>('/api/dashboard').then(setData).catch((err: Error) => {
+      if (err.message === 'forbidden') router.replace('/self')
+      else setError(err.message)
+    })
+  }, [router])
   return (
     <Shell>
       <h1 className="text-2xl font-semibold mb-4">Dashboard</h1>

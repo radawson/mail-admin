@@ -1,5 +1,5 @@
 import { deleteQuarantine, listBanned, listGreylist, listSpamPolicy, listThrottle, listWblist, mailLog, quarantineList, releaseQuarantine, requestUnban } from '@/lib/mailops'
-import { audit } from '@/lib/audit'
+import { withAudit } from '@/lib/audit'
 import { json, parse, readJson } from '@/lib/http'
 import { withActor } from '@/lib/api'
 import { z } from 'zod'
@@ -23,10 +23,11 @@ export async function POST(request: Request) {
     if (!actor.globalAdmin) return json({ error: 'forbidden' }, 403)
     const parsed = parse(z.object({ action: z.enum(['release', 'delete', 'unban']), id: z.string() }), await readJson(request))
     if (!parsed.ok) return parsed.response
-    if (parsed.data.action === 'release') await releaseQuarantine(parsed.data.id)
-    if (parsed.data.action === 'delete') await deleteQuarantine(parsed.data.id)
-    if (parsed.data.action === 'unban') await requestUnban(Number(parsed.data.id))
-    await audit(actor, `mailops.${parsed.data.action}`, parsed.data.id, {}, ip)
+    await withAudit(actor, `mailops.${parsed.data.action}`, parsed.data.id, {}, ip, async () => {
+      if (parsed.data.action === 'release') await releaseQuarantine(parsed.data.id)
+      if (parsed.data.action === 'delete') await deleteQuarantine(parsed.data.id)
+      if (parsed.data.action === 'unban') await requestUnban(Number(parsed.data.id))
+    })
     return json({ ok: true })
   })
 }

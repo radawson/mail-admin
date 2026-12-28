@@ -10,5 +10,5 @@ export async function GET(request: Request) {
     passwordPolicy: policyFromEnv(),
     globalAdmin: actor.globalAdmin,
     domains: actor.domains,
-  }))
+  }), { self: true })
 }

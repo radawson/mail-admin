@@ -1,5 +1,5 @@
 import { deleteList, getList, updateList } from '@/lib/lists'
-import { audit } from '@/lib/audit'
+import { withAudit } from '@/lib/audit'
 import { canAccessDomain } from '@/lib/authz'
 import { json, parse, readJson } from '@/lib/http'
 import { withActor } from '@/lib/api'
@@ -26,8 +26,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ addre
     if (!canAccessDomain(actor, String(list.domain))) return json({ error: 'forbidden' }, 403)
     const parsed = parse(schema, await readJson(request))
     if (!parsed.ok) return parsed.response
-    await updateList(address, parsed.data)
-    await audit(actor, 'list.update', String(list.address), { domain: String(list.domain) }, ip)
+    await withAudit(actor, 'list.update', String(list.address), { domain: String(list.domain) }, ip, () => updateList(address, parsed.data))
     return json({ address: list.address })
   })
 }
@@ -37,8 +36,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ addr
     const address = decodeURIComponent((await context.params).address)
     const list = await getList(address)
     if (!canAccessDomain(actor, String(list.domain))) return json({ error: 'forbidden' }, 403)
-    await deleteList(address)
-    await audit(actor, 'list.delete', String(list.address), { domain: String(list.domain) }, ip)
+    await withAudit(actor, 'list.delete', String(list.address), { domain: String(list.domain) }, ip, () => deleteList(address))
     return json({ address: list.address })
   })
 }

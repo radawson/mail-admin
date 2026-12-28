@@ -1,6 +1,6 @@
 import { deleteDomain, listDomains, updateDomain } from '@/lib/directory'
 import { getCatchAll, setCatchAll } from '@/lib/aliases'
-import { audit } from '@/lib/audit'
+import { withAudit } from '@/lib/audit'
 import { canAccessDomain, denyDomainAdmin } from '@/lib/authz'
 import { json, parse, readJson } from '@/lib/http'
 import { scopeOf, withActor } from '@/lib/api'
@@ -34,9 +34,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ domai
       const denied = denyDomainAdmin(actor, 'domain-limits')
       if (denied) return json({ error: denied }, 403)
     }
-    if (parsed.data.catchAll) await setCatchAll(domain, parsed.data.catchAll)
-    await updateDomain(domain, parsed.data)
-    await audit(actor, 'domain.update', domain, { domain, ...parsed.data }, ip)
+    await withAudit(actor, 'domain.update', domain, { domain, ...parsed.data }, ip, async () => {
+      if (parsed.data.catchAll) await setCatchAll(domain, parsed.data.catchAll)
+      await updateDomain(domain, parsed.data)
+    })
     return json({ domain })
   })
 }
@@ -45,8 +46,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ doma
   return withActor(request, true, async (actor, ip) => {
     if (!actor.globalAdmin) return json({ error: 'Only a global admin can delete a domain.' }, 403)
     const { domain } = await context.params
-    await deleteDomain(domain)
-    await audit(actor, 'domain.delete', domain, { domain }, ip)
+    await withAudit(actor, 'domain.delete', domain, { domain }, ip, () => deleteDomain(domain))
     return json({ domain })
   })
 }

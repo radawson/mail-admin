@@ -34,7 +34,7 @@ export async function saveAlias(input: { address: string; name?: string; members
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [address])
     const domainRow = await client.query<{ aliases: number; active: number }>('SELECT aliases, active FROM domain WHERE domain = $1', [domain])
     if (!domainRow.rows[0] || domainRow.rows[0].active !== 1) throw new DirectoryError('That domain is not available.')
-    const existing = await client.query('SELECT address FROM alias WHERE address = $1', [address])
+    const existing = await client.query<{ address: string; active: number }>('SELECT address, active FROM alias WHERE address = $1', [address])
     if (!existing.rowCount) {
       const taken = await client.query(
         `SELECT 1 FROM mailbox WHERE username = $1 UNION ALL SELECT 1 FROM maillists WHERE address = $1 LIMIT 1`,
@@ -57,12 +57,13 @@ export async function saveAlias(input: { address: string; name?: string; members
         [address, input.name ?? null, input.accesspolicy ?? null, input.active === undefined ? null : input.active ? 1 : 0, utcNowSql()],
       )
     }
+    const active = input.active === undefined ? (existing.rows[0]?.active ?? 1) : input.active ? 1 : 0
     await client.query('DELETE FROM forwardings WHERE address = $1 AND is_alias = 1', [address])
     for (const member of members) {
       await client.query(
         `INSERT INTO forwardings (address, forwarding, domain, dest_domain, is_alias, active)
-         VALUES ($1, $2, $3, $4, 1, 1)`,
-        [address, member, domain, domainOf(member)],
+         VALUES ($1, $2, $3, $4, 1, $5)`,
+        [address, member, domain, domainOf(member), active],
       )
     }
     return { address }
@@ -99,6 +100,16 @@ export async function addAliasDomain(aliasDomain: string, targetDomain: string) 
     )
     return { alias, target }
   })
+}
+
+export async function getAliasDomain(aliasDomain: string) {
+  const alias = normalizeDomain(aliasDomain)
+  const rows = await vmailQuery<{ alias_domain: string; target_domain: string; active: number }>(
+    'SELECT alias_domain, target_domain, active FROM alias_domain WHERE alias_domain = $1',
+    [alias],
+  )
+  if (!rows[0]) throw new DirectoryError('Alias domain not found.', 404)
+  return rows[0]
 }
 
 export async function removeAliasDomain(aliasDomain: string) {

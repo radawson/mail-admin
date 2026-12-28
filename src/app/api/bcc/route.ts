@@ -1,5 +1,5 @@
 import { getBcc, setBcc } from '@/lib/bcc'
-import { audit } from '@/lib/audit'
+import { withAudit } from '@/lib/audit'
 import { canAccessDomain, denyDomainAdmin } from '@/lib/authz'
 import { domainOf } from '@/lib/address'
 import { json, parse, readJson } from '@/lib/http'
@@ -30,8 +30,9 @@ export async function PUT(request: Request) {
       const denied = denyDomainAdmin(actor, 'domain-limits')
       if (denied) return json({ error: denied }, 403)
     }
-    const saved = await setBcc(parsed.data.kind, parsed.data.key, parsed.data.bcc)
-    await audit(actor, 'bcc.set', saved.key, { domain, kind: parsed.data.kind }, ip)
+    const saved = await withAudit(actor, 'bcc.set', parsed.data.key, { domain, kind: parsed.data.kind }, ip, () =>
+      setBcc(parsed.data.kind, parsed.data.key, parsed.data.bcc),
+    )
     return json(saved)
   })
 }

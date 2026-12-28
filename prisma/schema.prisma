@@ -63,3 +63,12 @@ model Setting {
   key   String @id
   value String
 }
+
+model MailboxArchive {
+  username  String   @id
+  deletedId Int?
+  name      String   @default("")
+  quota     Int      @default(0)
+  forwards  Json
+  savedAt   DateTime @default(now())
+}

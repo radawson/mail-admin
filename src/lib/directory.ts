@@ -5,6 +5,7 @@ import { hashSsha512 } from './ssha512'
 import { passwordProblems } from './password-policy'
 import { SERVICE_GROUPS, SOGO_FLAGS, assertServiceColumn, type ServiceName } from './services'
 import { vmailQuery, withVmail } from './pg'
+import { prisma } from './prisma'
 import { utcNowSql } from './utc'
 
 export class DirectoryError extends Error {
@@ -236,6 +237,7 @@ export async function updateMailbox(
     const current = await client.query<{ domain: string; active: number }>('SELECT domain, active FROM mailbox WHERE username = $1', [username])
     if (!current.rows[0]) throw new DirectoryError('Mailbox not found.', 404)
     const domain = current.rows[0].domain
+    const mailboxActive = input.active !== undefined ? (input.active ? 1 : 0) : current.rows[0].active
     const sets: string[] = ['modified = $2']
     const params: unknown[] = [username, utcNowSql()]
     const add = (sql: string, value: unknown) => {
@@ -271,9 +273,9 @@ export async function updateMailbox(
         if (!isEmail(dest) || dest === username) continue
         await client.query(
           `INSERT INTO forwardings (address, forwarding, domain, dest_domain, is_forwarding, active)
-           VALUES ($1, $2, $3, $4, 1, 1)
-           ON CONFLICT (address, forwarding) DO UPDATE SET active = 1, is_forwarding = 1`,
-          [username, dest, domain, domainOf(dest)],
+           VALUES ($1, $2, $3, $4, 1, $5)
+           ON CONFLICT (address, forwarding) DO UPDATE SET active = $5, is_forwarding = 1`,
+          [username, dest, domain, domainOf(dest), mailboxActive],
         )
       }
     }
@@ -283,7 +285,18 @@ export async function updateMailbox(
 
 export async function deleteMailbox(email: string, keepDays: number | null, admin: string) {
   const username = normalizeEmail(email)
-  return withVmail(async (client) => {
+  const snapshot = await vmailQuery<{ name: string; quota: number }>(
+    'SELECT name, quota FROM mailbox WHERE username = $1',
+    [username],
+  )
+  if (!snapshot[0]) throw new DirectoryError('Mailbox not found.', 404)
+  const forwards = await vmailQuery<{ forwarding: string }>(
+    `SELECT forwarding FROM forwardings
+      WHERE address = $1 AND is_forwarding = 1 AND forwarding <> address
+      ORDER BY forwarding`,
+    [username],
+  )
+  const deleted = await withVmail(async (client) => {
     const current = await client.query('SELECT username FROM mailbox WHERE username = $1', [username])
     if (!current.rowCount) throw new DirectoryError('Mailbox not found.', 404)
     await client.query(
@@ -300,11 +313,45 @@ export async function deleteMailbox(email: string, keepDays: number | null, admi
         WHERE m.username = $1`,
       [username, admin, keepDays],
     )
-    await client.query('DELETE FROM forwardings WHERE address = $1 OR forwarding = $1', [username])
-    await client.query('DELETE FROM domain_admins WHERE username = $1', [username])
+    const inserted = await client.query<{ id: number }>(
+      'SELECT id FROM deleted_mailboxes WHERE username = $1 ORDER BY id DESC LIMIT 1',
+      [username],
+    )
     await client.query('DELETE FROM mailbox WHERE username = $1', [username])
-    return { email: username }
+    await client.query('DELETE FROM domain_admins WHERE username = $1', [username])
+    await client.query('DELETE FROM recipient_bcc_user WHERE username = $1', [username])
+    await client.query('DELETE FROM sender_bcc_user WHERE username = $1', [username])
+    await client.query('DELETE FROM used_quota WHERE username = $1', [username])
+    await client.query(
+      `DELETE FROM recipient_bcc_user WHERE bcc_address = $1`,
+      [username],
+    )
+    await client.query('DELETE FROM sender_bcc_user WHERE bcc_address = $1', [username])
+    await client.query('DELETE FROM recipient_bcc_domain WHERE bcc_address = $1', [username])
+    await client.query('DELETE FROM sender_bcc_domain WHERE bcc_address = $1', [username])
+    await client.query('DELETE FROM forwardings WHERE address = $1 OR forwarding = $1', [username])
+    await client.query('DELETE FROM moderators WHERE moderator = $1 OR address = $1', [username])
+    await client.query('DELETE FROM last_login WHERE username = $1', [username])
+    return { email: username, deletedId: inserted.rows[0]?.id || null }
   })
+  await prisma.mailboxArchive.upsert({
+    where: { username },
+    create: {
+      username,
+      deletedId: deleted.deletedId,
+      name: snapshot[0].name || '',
+      quota: snapshot[0].quota || 0,
+      forwards: forwards.map((row) => row.forwarding),
+    },
+    update: {
+      deletedId: deleted.deletedId,
+      name: snapshot[0].name || '',
+      quota: snapshot[0].quota || 0,
+      forwards: forwards.map((row) => row.forwarding),
+      savedAt: new Date(),
+    },
+  })
+  return { email: username }
 }
 
 export async function listDeleted(scope: string[] | null) {
@@ -314,10 +361,27 @@ export async function listDeleted(scope: string[] | null) {
   return scope ? rows.filter((row) => scope.includes(row.domain)) : rows
 }
 
+export async function getDeletedMailbox(id: number) {
+  const rows = await vmailQuery<{ id: number; username: string; domain: string; maildir: string; delete_date: string | null }>(
+    'SELECT id, username, domain, maildir, delete_date FROM deleted_mailboxes WHERE id = $1',
+    [id],
+  )
+  if (!rows[0]) throw new DirectoryError('Deleted mailbox not found.', 404)
+  return rows[0]
+}
+
+export async function mailboxPasswordHash(email: string): Promise<string> {
+  const rows = await vmailQuery<{ password: string }>('SELECT password FROM mailbox WHERE username = $1', [normalizeEmail(email)])
+  if (!rows[0]) throw new DirectoryError('Mailbox not found.', 404)
+  return rows[0].password
+}
+
 export async function restoreMailbox(id: number, password: string) {
   const problems = passwordProblems(password)
   if (problems.length) throw new DirectoryError(problems.join(' '))
-  return withVmail(async (client) => {
+  const pending = await getDeletedMailbox(id)
+  const archive = await prisma.mailboxArchive.findUnique({ where: { username: pending.username } })
+  const restored = await withVmail(async (client) => {
     const found = await client.query<{ username: string; maildir: string; domain: string }>(
       'SELECT username, maildir, domain FROM deleted_mailboxes WHERE id = $1',
       [id],
@@ -328,21 +392,38 @@ export async function restoreMailbox(id: number, password: string) {
     if (await addressTaken(client, row.username)) throw new DirectoryError('That address is in use again.', 409)
     const relative = row.maildir.replace(/^\/var\/vmail\/vmail1\//, '')
     const now = utcNowSql()
+    const domainSettings = await client.query<{ settings: string }>('SELECT settings FROM domain WHERE domain = $1', [row.domain])
+    const settings = parseSettings(domainSettings.rows[0]?.settings || '')
+    const quota = archive?.quota ?? Number(settings.default_user_quota || 1024)
     await client.query(
-      `INSERT INTO mailbox (username, password, name, domain, maildir, passwordlastchange, created, modified)
-       VALUES ($1, $2, '', $3, $4, $5, $5, $5)`,
-      [row.username, hashSsha512(password), row.domain, relative, now],
+      `INSERT INTO mailbox (username, password, name, quota, domain, maildir, passwordlastchange, created, modified)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7)`,
+      [row.username, hashSsha512(password), archive?.name || '', quota, row.domain, relative, now],
     )
     await client.query(
       `INSERT INTO forwardings (address, forwarding, domain, dest_domain, is_forwarding, active)
        VALUES ($1, $1, $2, $2, 1, 1)`,
       [row.username, row.domain],
     )
+    const savedForwards = Array.isArray(archive?.forwards) ? archive.forwards.filter((item): item is string => typeof item === 'string') : []
+    for (const dest of savedForwards.map(normalizeEmail)) {
+      if (!isEmail(dest) || dest === row.username) continue
+      await client.query(
+        `INSERT INTO forwardings (address, forwarding, domain, dest_domain, is_forwarding, active)
+         VALUES ($1, $2, $3, $4, 1, 1)
+         ON CONFLICT (address, forwarding) DO UPDATE SET active = 1, is_forwarding = 1`,
+        [row.username, dest, row.domain, domainOf(dest)],
+      )
+    }
     await client.query('DELETE FROM deleted_mailboxes WHERE id = $1', [id])
     return { email: row.username, maildir: row.maildir }
   })
+  await prisma.mailboxArchive.deleteMany({ where: { username: pending.username } })
+  return restored
 }
 
 export async function setDeleteDate(id: number, deleteDate: string | null) {
+  const row = await getDeletedMailbox(id)
   await vmailQuery('UPDATE deleted_mailboxes SET delete_date = $2 WHERE id = $1', [id, deleteDate])
+  return row
 }

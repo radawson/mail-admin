@@ -16,7 +16,13 @@ Add `mailadmin` to the database list in the nightly Postgres backup script.
 
 `deploy/start.sh` binds to `127.0.0.1` and loads `.env` with `--env-file`. Put nginx in front on a dedicated hostname that is reachable only from internal networks. Do not serve the app from the public mail vhost.
 
+Use `deploy/nginx-mail-admin.conf` as the nginx site. Terminate TLS on 443, proxy to `127.0.0.1:3020`, and keep the vhost off the WAN HAProxy frontend. Publish the hostname on the LAN HAProxy frontend only, with DNS pointing at that LAN address.
+
+Set `NEXTAUTH_URL` and `NEXT_PUBLIC_APP_URL` to the HTTPS origin. Session cookies are marked Secure when that URL is HTTPS.
+
 The first deploy sets `MAILADMIN_READ_ONLY=true`.
+
+`scripts/deploy.sh` runs tests before the build, keeps the previous `.next` tree, and restores it if the build or restart fails. `scripts/rollback.sh` restores that tree by hand.
 
 ## Maintenance
 

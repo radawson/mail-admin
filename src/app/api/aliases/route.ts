@@ -1,5 +1,5 @@
 import { listAliases, saveAlias } from '@/lib/aliases'
-import { audit } from '@/lib/audit'
+import { withAudit } from '@/lib/audit'
 import { canAccessDomain } from '@/lib/authz'
 import { domainOf } from '@/lib/address'
 import { json, parse, readJson } from '@/lib/http'
@@ -23,8 +23,7 @@ export async function POST(request: Request) {
     const parsed = parse(schema, await readJson(request))
     if (!parsed.ok) return parsed.response
     if (!canAccessDomain(actor, domainOf(parsed.data.address))) return json({ error: 'forbidden' }, 403)
-    const saved = await saveAlias(parsed.data)
-    await audit(actor, 'alias.save', saved.address, { domain: domainOf(saved.address) }, ip)
+    const saved = await withAudit(actor, 'alias.save', parsed.data.address, { domain: domainOf(parsed.data.address) }, ip, () => saveAlias(parsed.data))
     return json(saved, 201)
   })
 }

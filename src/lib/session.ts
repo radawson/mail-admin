@@ -1,7 +1,9 @@
 import { getServerSession } from 'next-auth'
 import { NextResponse } from 'next/server'
 import { authOptions } from './auth'
+import { auditDenied } from './audit'
 import type { Actor } from './authz'
+import { originAllowed } from './csrf'
 import { vmailQuery } from './pg'
 import { isReadOnly, readOnlyError } from './read-only'
 
@@ -42,6 +44,10 @@ export async function guard(request: Request, write = false): Promise<{ actor: A
   if (write && isReadOnly()) return { error: NextResponse.json({ error: readOnlyError() }, { status: 403 }) }
   if (request.headers.get('authorization')?.toLowerCase().startsWith('bearer ')) {
     return { error: NextResponse.json({ error: 'bearer tokens are not accepted' }, { status: 401 }) }
+  }
+  if (write && !originAllowed(request)) {
+    await auditDenied(actor, 'csrf', new URL(request.url).pathname, 'origin check failed', clientIp(request)).catch(() => undefined)
+    return { error: NextResponse.json({ error: 'forbidden' }, { status: 403 }) }
   }
   return { actor }
 }

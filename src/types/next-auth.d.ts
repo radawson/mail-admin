@@ -17,5 +17,11 @@ declare module 'next-auth/jwt' {
     id: string
     globalAdmin: boolean
     mailbox: string
+    accessToken?: string
+    refreshToken?: string
+    idToken?: string
+    accessTokenExpires?: number
+    rolesCheckedAt?: number
+    error?: string
   }
 }
